@@ -1,0 +1,240 @@
+# SecretShield for Visual Studio Code
+
+Local-first secret scanning for Visual Studio Code, powered by the [SecretShield](https://github.com/Sam3360/secretshield) security engine.
+
+The extension is a thin, safe front end. All detection is done by the **SecretShield command-line program on your machine**; the extension starts it, reads its SARIF output, and shows the findings in the editor, the Problems panel and a sidebar. It does not contain a second detection engine, does not use the network, and has no telemetry.
+
+> **Status:** this is an unpublished, locally built extension. It is distributed as a `.vsix` file (see [Installation](#installation)). It has not been published to the VS Code Marketplace.
+
+_Screenshot placeholder: findings underlined in the editor._
+
+_Screenshot placeholder: the SecretShield sidebar._
+
+_Screenshot placeholder: the Problems panel._
+
+## Features
+
+- **Scan Workspace** – runs `secretshield scan` in each workspace folder (so `secretshield.toml`, `.secretshieldignore`, custom rules and the baseline are all honoured), with a cancellable progress notification. The scan runs in a separate process and never blocks the editor.
+- **Scan Current File** – scans exactly what is in the editor, **including unsaved changes**, using the same ignore rules, custom rules and baseline as a workspace scan.
+- **Inline diagnostics and the Problems panel** – exact line/column ranges, the SecretShield rule id as the diagnostic code (linked to its help page when SecretShield provides one), and a message explaining why it was flagged. The secret value is never shown.
+- **Sidebar** (activity bar) – *Actions*, *Scan Results* (grouped by file, with scanner errors in a separate group), *Scan Summary*, and *Scanner & Configuration* (installation status, version, effective settings, project files).
+- **Quick actions** – inspect a finding, open its location, rescan a file, view rule information, copy a sanitized summary, ignore a finding with SecretShield's own inline comment, or add a file to `.secretshieldignore`.
+- **Baseline** – create a baseline, see its status; scans automatically honour an existing baseline.
+- **SARIF export** – have SecretShield write a SARIF report to a location you choose; existing files are never overwritten without confirmation.
+- **Auto-Fix in a terminal** – starts SecretShield's own interactive `--fix` flow in the integrated terminal (see [Redaction and Auto-Fix](#redaction-and-auto-fix)).
+- **Installation detection** – finds `secretshield` / `secretshield.exe`, checks the version, and explains how to install or configure it if missing.
+
+### What the findings contain
+
+SecretShield's SARIF output contains the file, exact region, rule id, a message, and the rule's severity level, description and remediation text. It **never contains the secret value**, so the extension never holds one. Severity (error/warning/note) is whatever SecretShield reports for the rule; the extension does not classify anything itself.
+
+## Requirements
+
+- Visual Studio Code **1.85** or newer, on Windows, Linux or macOS (anywhere SecretShield runs).
+- A local [SecretShield](https://github.com/Sam3360/secretshield) installation, **version 0.10.0 or newer** (SARIF output with exact columns). Inline ignore comments need **0.13.1+**. Tested with 0.13.2 and 0.10.0.
+- A local, trusted workspace. Scanning is disabled in [Restricted Mode](https://code.visualstudio.com/docs/editor/workspace-trust) because SecretShield reads rules and configuration from the workspace. Remote/virtual file systems are not supported.
+
+## Installation
+
+### 1. Install SecretShield
+
+Any one of (see the [SecretShield documentation](https://github.com/Sam3360/secretshield#install) for current details):
+
+```bash
+pip install secretshield          # any OS with Python 3.9+
+```
+
+or, on Windows, use the installer / standalone `secretshield.exe` from the SecretShield releases page.
+
+Check it works: `secretshield --version` should print `secretshield X.Y.Z`.
+
+### 2. Install the extension from the VSIX
+
+```bash
+code --install-extension secretshield-vscode-0.1.0.vsix
+```
+
+or in VS Code: **Extensions** view → `…` menu → **Install from VSIX…**.
+
+### 3. Point the extension at SecretShield (only if needed)
+
+The extension looks in this order, and never in the workspace folder:
+
+1. The `secretshield.executablePath` setting, if set (an absolute path, or a bare command name looked up on `PATH`). A wrong value is reported, never silently replaced.
+2. `PATH` (`secretshield`, or `secretshield.exe` on Windows).
+3. Standard install locations: `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, `~/Library/Python/*/bin` (macOS); `%LOCALAPPDATA%\Programs\SecretShield`, `%ProgramFiles%\SecretShield`, `%APPDATA%\Python\Python*\Scripts` (Windows).
+
+VS Code started from a desktop launcher often has a shorter `PATH` than your terminal, which is why step 3 exists. Use **SecretShield: Select SecretShield Executable…** to pick the file; it is verified before it is saved.
+
+> The `ss` alias is not searched automatically (on Linux `ss` is a different program). You can still set it explicitly.
+
+## Usage
+
+1. Open a folder and run **SecretShield: Scan Workspace** (Command Palette, or the sidebar).
+2. Findings are underlined in the editor and listed in **Problems** and in the sidebar. Click one to jump to it.
+3. Fix the finding properly: rotate the credential and move it out of source (for example into an environment variable). Then rescan.
+4. For a false positive, use **Ignore Finding (Inline Comment)…** (preview and confirm), or add the file to `.secretshieldignore`.
+
+Right-click in an editor or in the Explorer for **Scan Current File** / **Scan Selected File or Folder**.
+
+### Unsaved changes
+
+**Scan Current File** copies the editor contents to a private temporary directory (mode 0700, files 0600), together with SecretShield's configuration files, runs `secretshield scan .` there and deletes the directory afterwards (also on error, cancel and timeout). This is deliberate: `secretshield scan <file>` skips ignore rules, and baseline fingerprints include the file path, so scanning the real path would behave differently from a workspace scan. A **workspace** scan reads files from disk and warns if open files have unsaved changes.
+
+### Diagnostics stay in step with edits
+
+VS Code does not move diagnostics when you type. The extension shifts the stored ranges as you edit and drops a finding if you edit the flagged text itself; the sidebar marks such files "edited since scan". Rescan to confirm.
+
+### Ignoring findings
+
+| Mechanism | Scope | Done by |
+|---|---|---|
+| `# secretshield:ignore-next-line[kind]` comment above the line | one finding kind on one line | the extension inserts the comment (unsaved, undoable) after you confirm the preview |
+| line in `.secretshieldignore` | a whole file | the extension appends an exact-match line and saves it after you confirm |
+| baseline | everything currently reported | `secretshield scan --baseline` via **Create Baseline…** |
+
+A qualified comment hides only the named kind. The same value may also be reported by another detector (for example the generic `high_entropy` rule), which then needs its own ignore. JSON and other languages without comment syntax cannot take an inline comment; use `.secretshieldignore` or a baseline. The extension never ignores anything automatically.
+
+### Redaction and Auto-Fix
+
+SecretShield has **no feature that redacts secrets in source files**: its redaction only affects what it prints. Therefore **there is no `secretshield.redact` command**; inventing one would mean building an unreliable second engine.
+
+What SecretShield does have is interactive **Auto-Fix** (`secretshield scan <file> --fix`) for Python, JavaScript and TypeScript: for each secret you confirm with `y`/`N` in the terminal, it moves the value into a local `.env`, updates `.env.example` and `.gitignore`, and rewrites the line to read an environment variable. **SecretShield: Run Auto-Fix in Terminal…** starts exactly that in the integrated terminal, after a confirmation dialog that lists the files that can change and asks you to save unsaved edits first. Limitations that come from the CLI: no dry-run, no diff preview, and no non-interactive mode. Review the result with source control and rotate the credential.
+
+## Command reference
+
+| Command | ID | What it does |
+|---|---|---|
+| Scan Workspace | `secretshield.scanWorkspace` | Scan every workspace folder from disk |
+| Scan Current File | `secretshield.scanCurrentFile` | Scan the active editor (including unsaved text) |
+| Scan Selected File or Folder | `secretshield.scanPath` | Explorer / sidebar context menu |
+| Rescan | `secretshield.rescan` | Repeat the last scan |
+| Cancel Running Scan | `secretshield.cancelScan` | Stop running scans |
+| Show Results | `secretshield.showResults` | Focus the results view |
+| Show Output | `secretshield.showOutput` | Open the SecretShield output channel |
+| Check Installation | `secretshield.checkInstallation` | Re-detect the executable and version |
+| Select SecretShield Executable… | `secretshield.selectExecutable` | Choose and verify the executable |
+| Open Settings | `secretshield.openSettings` | Open this extension's settings |
+| Open Installation Guide / Copy pip Install Command | `secretshield.installGuide`, `secretshield.copyInstallCommand` | Installation help |
+| Create Baseline… | `secretshield.createBaseline` | `scan --baseline` after confirmation (warns before overwriting) |
+| View Baseline Status | `secretshield.baselineStatus` | Entry count and creation time (reads the baseline file read-only) |
+| Export Results as SARIF… | `secretshield.exportSarif` | `scan --format sarif --output` to a chosen file |
+| Clear Results | `secretshield.clearResults` | Remove findings and diagnostics |
+| Run Auto-Fix in Terminal… | `secretshield.autoFix` | Interactive CLI Auto-Fix (see above) |
+| Inspect Finding / Open Finding Location / View Detection Rule Information / Ignore Finding / Ignore File / Copy Sanitized Finding Summary | `secretshield.inspectFinding`, `openFinding`, `showRuleInfo`, `ignoreFinding`, `ignoreFile`, `copyFindingSummary` | Finding context actions (sidebar and Problems) |
+
+## Configuration reference
+
+| Setting | Default | Description |
+|---|---|---|
+| `secretshield.executablePath` | `""` | Absolute path or bare command name of SecretShield. Machine-scoped: it cannot be set by a workspace, so a repository cannot choose which program runs. |
+| `secretshield.scanOnSave` | `false` | Scan a file after saving (debounced, silent). |
+| `secretshield.scanOnOpen` | `false` | Scan a file when opened. |
+| `secretshield.enableDiagnostics` | `true` | Show underlines and Problems entries. Results stay in the sidebar when off. |
+| `secretshield.showNotifications` | `true` | Completion notifications. Errors are always shown. |
+| `secretshield.excludePatterns` | `[]` | Extra globs passed as `--exclude=PATTERN`. Invalid entries are dropped and reported. |
+| `secretshield.scanTimeoutSeconds` | `600` | Stop a scan after this long (10–3600). |
+
+SecretShield's own configuration (`secretshield.toml`, `.secretshieldignore`, `.secretshield-rules.toml`, `.secretshield-baseline.json`) is **not** duplicated in VS Code settings; the CLI reads those files itself.
+
+Defaults are conservative: nothing is scanned unless you ask, at most two SecretShield processes run at once, and every scan has a timeout.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| "SecretShield was not found" | Install it, then **Check Installation**; or set `secretshield.executablePath`. On macOS/Linux, launch VS Code from a terminal to inherit your `PATH`. |
+| "…did not identify itself as SecretShield" | The configured file is a different program. |
+| "too old" | `pip install --upgrade secretshield` (need 0.10.0+). |
+| "Inline ignore comments need 0.13.1" | Upgrade SecretShield. |
+| Windows: path rejected | Use the `.exe`. `.bat`/`.cmd` wrappers are refused because they would require a shell. |
+| "SecretShield skipped this file" | SecretShield doesn't scan that type by default, the file looks binary, or an ignore rule excludes it. The extension reports this rather than saying "clean". |
+| Findings missing from a workspace scan | Check `.secretshieldignore`, `secretshield.toml` and the baseline; "Hidden by baseline" in *Scan Summary* shows how many were suppressed. |
+| Everything disabled | The workspace is in Restricted Mode; trust it. |
+| Scan errors | They appear under **Scanner errors** in the sidebar (not in Problems) and in **SecretShield: Show Output**. |
+
+## Security and privacy
+
+- **No network access.** The extension imports no networking modules and makes no requests. (It can open the SecretShield installation page in *your browser* when you click **Installation Guide**.)
+- **No telemetry or analytics.** Nothing is collected or sent.
+- **No uploads** of source code or secrets; scanning is by the local CLI only.
+- **Secrets are not handled.** SecretShield's SARIF output has no secret values, so none are held, logged, copied or displayed. The extension logs only paths, counts and rule ids. Copying a finding copies a sanitized one-line summary.
+- **No automatic source changes.** Edits happen only after you confirm a preview (ignore comment, `.secretshieldignore` line), or inside SecretShield's own interactive prompt (Auto-Fix).
+- **No shell.** The executable is started directly with an argument array; paths and patterns can't be interpreted as shell syntax. Patterns use `--exclude=VALUE` and targets follow `--`, so a leading `-` can't become an option.
+- **Executable validation.** Absolute or plain-name only; Windows requires `.exe`; control characters are rejected; the workspace directory and relative `PATH` entries are never searched; the program must identify itself as `secretshield X.Y.Z`.
+- **Workspace settings can't pick the program** (`executablePath` is machine-scoped), and scanning is off in untrusted workspaces.
+- **Temporary files** (unsaved-buffer scans) live in a `0700` directory with `0600` files, are removed in every code path, and leftovers are removed on deactivation. They are a plaintext copy of your editor text while a scan runs.
+- This tool reduces risk; it does not guarantee that all secrets are found. Rotate any credential that has been committed or shared.
+
+## Known limitations
+
+- SecretShield's `--json` output has no column information, so the extension uses its SARIF output instead. Features of the CLI that have no machine-readable output (e.g. `--history` scanning) are not exposed.
+- Workspace scans read saved files. Unsaved editors are only scanned by **Scan Current File**.
+- Files larger than 5 MB are skipped by **Scan Current File**.
+- Auto-Fix has no preview or dry-run, supports only Python/JS/TS, and is interactive only.
+- No source "redact" function exists in SecretShield (see above).
+- Not exercised here: macOS and Windows runtime behaviour (resolver logic for both is unit-tested with simulated file systems), and a real VS Code extension host (an optional smoke test exists, see Testing).
+
+## Development
+
+```bash
+git clone <this repository>
+cd secretshield-vscode
+npm install
+npm run build        # type-check + bundle to out/extension.js
+```
+
+Open the folder in VS Code and press **F5** to launch an Extension Development Host.
+
+Layout:
+
+```
+src/
+  extension.ts                 activation and wiring
+  services.ts                  shared services
+  cli/       resolver.ts runner.ts version.ts secretshield.ts manager.ts   locate, run and talk to the CLI
+  scanning/  resultParser.ts shadow.ts fileScanner.ts workspaceScanner.ts coordinator.ts resultsStore.ts
+  diagnostics/diagnosticProvider.ts
+  providers/ sidebarProvider.ts ruleDocProvider.ts
+  commands/  index.ts scanFlows.ts
+  utils/     config*.ts ignoreEdit.ts ranges.ts summary.ts logger.ts types.ts emitter.ts
+test/        unit/  helpers/  fixtures/  e2e/
+```
+
+## Testing
+
+```bash
+npm run test:unit    # compiles, then runs the mocha suite
+npm run test:e2e     # optional: real VS Code smoke test (downloads VS Code; needs network)
+```
+
+The unit suite includes:
+
+- pure-module tests (SARIF parsing, versions, executable resolution for Windows and POSIX with simulated file systems, process runner, ranges, ignore edits, config validation);
+- tests with a functional **fake `secretshield` executable** (crashes, bad output, hangs, timeouts, cancellation, temp-file cleanup);
+- extension-layer tests against a **hand-written mock of the `vscode` API** (activation, commands, diagnostics, sidebar, ignore, baseline, SARIF export, Auto-Fix terminal, trust, concurrency);
+- **integration tests against the real SecretShield CLI**, skipped if it is not installed (`SECRETSHIELD_BIN=/path/to/secretshield` selects a build). They check exact columns including emoji (UTF-16), CRLF, baselines, ignore rules and the ignore comments the extension generates.
+
+No real credentials are used. All fixtures contain public example or made-up values (`test/fixtures/README.md`).
+
+## Packaging
+
+```bash
+npm run package      # build + vsce package --no-dependencies  ->  secretshield-vscode-<version>.vsix
+npx vsce ls          # inspect what will be packaged
+```
+
+The package contains only `package.json`, `README.md`, `LICENSE`, `CHANGELOG.md`, the bundled `out/extension.js` and two resource files. Publishing is intentionally not part of any script.
+
+## Contributing
+
+Issues and pull requests are welcome. Please:
+
+1. Keep detection in SecretShield; the extension must not grow its own detectors.
+2. Keep the privacy guarantees (no network, no telemetry, no secrets in logs/UI).
+3. Add tests for behaviour changes and run `npm run build && npm test`.
+4. Use only fake values in fixtures.
+
+## License
+
+MIT – see [LICENSE](LICENSE). SecretShield itself is a separate project with its own license.
