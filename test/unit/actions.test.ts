@@ -73,14 +73,16 @@ suite('Quick actions: ignore, inspect, copy, rule info', () => {
     assert.ok(!fs.existsSync(path.join(h.ws, '.secretshieldignore')));
   });
   test('ignoreFile adds an escaped exact path to .secretshieldignore after confirmation and saves it', async () => {
-    h = await makeHarness({ files: { 'src/we[ird]*.py': `x = "${FAKE}"\n` } });
+    // '*' cannot appear in Windows file names; '[' and ']' still exercise the bracket escaping there.
+    const star = process.platform === 'win32' ? '' : '*';
+    h = await makeHarness({ files: { [`src/we[ird]${star}.py`]: `x = "${FAKE}"\n` } });
     await h.run('scanWorkspace');
     const f = h.api.services.store.all()[0];
     state.messages.length = 0;
     h.click('Add to .secretshieldignore');
     await h.run('ignoreFile', f.fsPath);
     assert.match(state.messages[0].text, /\.secretshieldignore/);
-    assert.strictEqual(fs.readFileSync(path.join(h.ws, '.secretshieldignore'), 'utf8'), '# Added by the SecretShield VS Code extension\nsrc/we[[]ird]' + '[*].py\n');
+    assert.strictEqual(fs.readFileSync(path.join(h.ws, '.secretshieldignore'), 'utf8'), `# Added by the SecretShield VS Code extension\nsrc/we[[]ird]${star ? '[*]' : ''}.py\n`);
     assert.strictEqual(h.api.services.store.totalFindings, 0);
   });
   test('ignoreFile appends to an existing .secretshieldignore without clobbering it', async () => {
@@ -341,7 +343,10 @@ suite('Privacy', () => {
     assert.ok(!dump.includes(FAKE));
     assert.deepStrictEqual(logged, []);
     await h.dispose();
-    const src = require('child_process').execSync(`grep -rEl "require\\(['\\"](http|https|net|dgram|tls)['\\"]\\)|from ['\\"](http|https|net|dgram|tls)['\\"]|fetch\\(|XMLHttpRequest|applicationinsights|extension-telemetry" ${path.join(__dirname, '..', '..', '..', 'src')} || true`).toString().trim();
-    assert.strictEqual(src, '', `network/telemetry references found in: ${src}`);
+    // Portable (no grep): scan every shipped source file for networking or telemetry usage.
+    const banned = /require\(['"](http|https|net|dgram|tls)['"]\)|from ['"](http|https|net|dgram|tls)['"]|fetch\(|XMLHttpRequest|applicationinsights|extension-telemetry/;
+    const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.ts') ? [path.join(d, e.name)] : []));
+    const offenders = walk(path.join(__dirname, '..', '..', '..', 'src')).filter((f) => banned.test(fs.readFileSync(f, 'utf8')));
+    assert.deepStrictEqual(offenders, [], `network/telemetry references found in: ${offenders.join(', ')}`);
   });
 });

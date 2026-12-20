@@ -49,7 +49,7 @@ suite('Real SecretShield CLI', function () {
   });
   teardown(() => rmrf(ws));
   const req = (over: object = {}) => ({ cwd: ws, target: '.', excludePatterns: [] as string[], timeoutMs: 60_000, ...over });
-  const run = (...args: string[]) => cp.spawnSync(exe!, args, { cwd: ws, encoding: 'utf8' });
+  const run = (...args: string[]) => cp.spawnSync(exe!, args, { cwd: ws, encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
 
   test('CliManager detects the installed version and capabilities', async () => {
     const m = new CliManager({ getConfigured: () => exe! });
@@ -157,7 +157,7 @@ suite('Real SecretShield CLI', function () {
   });
 
   test('.secretshieldignore lines generated for odd file names match exactly that file in the real tool', async () => {
-    const name = 'we[ird]*#.py';
+    const name = process.platform === 'win32' ? 'we[ird]#.py' : 'we[ird]*#.py'; // '*' is not allowed in Windows file names
     fs.writeFileSync(path.join(ws, 'src', name), `t = "${GH}"\n`);
     fs.writeFileSync(path.join(ws, 'src', 'weird.py'), `t = "${GH}"\n`);
     const before = (await cli.scan(req())).findings.map((f) => f.file);

@@ -80,7 +80,8 @@ suite('Extension: activation and commands', () => {
   });
   test('selectExecutable verifies the program before saving the setting', async () => {
     h = await makeHarness({ settings: { 'secretshield.executablePath': '' } });
-    state.openDialogResult = [Uri.file('/bin/sh')];
+    // Any existing program that is not SecretShield: Node itself (an .exe on Windows, executable on POSIX).
+    state.openDialogResult = [Uri.file(process.execPath)];
     await h.run('selectExecutable');
     assert.strictEqual(state.settings['secretshield.executablePath'], '');
     assert.ok(state.messages.some((m) => m.level === 'error' && /cannot be used/.test(m.text)));

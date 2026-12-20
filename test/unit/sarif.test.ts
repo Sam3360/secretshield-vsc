@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import * as path from 'path';
+import { pathToFileURL } from 'url';
 import { kindOf, parseSarif, uriToPath } from '../../src/scanning/resultParser';
 import { ScannerError } from '../../src/utils/types';
 
@@ -29,7 +31,9 @@ suite('SARIF parser', () => {
   });
 
   test('file: URIs become absolute paths', () => {
-    assert.strictEqual(uriToPath('file:///tmp/x%20y.py'), '/tmp/x y.py');
+    // A file: URI must name a drive on Windows, so derive the URI from a real absolute path for this platform.
+    const abs = path.resolve(path.sep, 'tmp', 'x y.py');
+    assert.strictEqual(uriToPath(pathToFileURL(abs).href), abs);
   });
 
   test('unexpected URI schemes are rejected', () => {

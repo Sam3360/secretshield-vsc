@@ -12,7 +12,7 @@ suite('SecretShield CLI client', () => {
   setup(() => {
     fake = new FakeCli();
     ws = tmpDir();
-    cli = new SecretShieldCli(fake.exe);
+    cli = new SecretShieldCli(fake.exe, fake.run);
   });
   teardown(() => {
     fake.dispose();
@@ -88,7 +88,7 @@ suite('SecretShield CLI client', () => {
   });
   test('excessive output is reported', async () => {
     fake.scenario({ bigOutputBytes: 200_000, stdout: '{}' });
-    const small = new SecretShieldCli(fake.exe, (o) => require('../../src/cli/runner').runProcess({ ...o, maxStdoutBytes: 50_000 }));
+    const small = new SecretShieldCli(fake.exe, (o) => fake.run({ ...o, maxStdoutBytes: 50_000 }));
     await assert.rejects(small.scan(req()), (e: ScannerError) => e.kind === 'output-too-large');
   });
   test('cancellation rejects with CancelledError and stops the process', async () => {

@@ -10,7 +10,7 @@ const js = (code: string) => ['-e', code];
 
 suite('Process runner', () => {
   test('captures stdout, stderr and exit code', async () => {
-    const r = await runProcess({ command: node, args: js("console.log('out'); console.error('err'); process.exit(3)") });
+    const r = await runProcess({ command: node, args: js("console.log('out'); console.error('err'); process.exitCode = 3") });
     assert.deepStrictEqual([r.exitCode, r.stdout.trim(), r.stderr.trim(), r.timedOut, r.cancelled], [3, 'out', 'err', false, false]);
   });
   test('arguments are never interpreted by a shell', async () => {

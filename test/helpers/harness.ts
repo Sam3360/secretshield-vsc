@@ -46,6 +46,10 @@ export async function makeHarness(o: HarnessOptions = {}): Promise<Harness> {
       delete require.cache[k];
     }
   }
+  // The extension builds its own CliManager with the production runner. On Windows (or with the launcher
+  // forced) the fake has to be started through Node, so wrap the freshly loaded runner before the extension
+  // captures it. The wrapper delegates to that real runProcess: only the command/args pair changes.
+  fake.installOn(require('../../src/cli/runner'));
   const ext = require('../../src/extension');
   const api = await ext.activate(ctx);
   await api.ready;

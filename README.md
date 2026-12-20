@@ -215,6 +215,8 @@ The unit suite includes:
 - extension-layer tests against a **hand-written mock of the `vscode` API** (activation, commands, diagnostics, sidebar, ignore, baseline, SARIF export, Auto-Fix terminal, trust, concurrency);
 - **integration tests against the real SecretShield CLI**, skipped if it is not installed (`SECRETSHIELD_BIN=/path/to/secretshield` selects a build). They check exact columns including emoji (UTF-16), CRLF, baselines, ignore rules and the ignore comments the extension generates.
 
+The fake `secretshield` used by the tests is launched through a `RunFn` wrapper around the real `runProcess`: directly on Linux/macOS, and as `node <script> <args>` on Windows (which cannot start an extensionless shebang file). `SS_FAKE_FORCE_LAUNCHER=1 npm run test:unit` uses the Windows strategy on any OS, which is how it is verified without a Windows machine.
+
 No real credentials are used. All fixtures contain public example or made-up values (`test/fixtures/README.md`).
 
 ## Packaging

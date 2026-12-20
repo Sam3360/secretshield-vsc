@@ -29,9 +29,12 @@ export class Selection extends Range {}
 
 export class Uri {
   raw?: string;
+  private nativePath?: string;
   constructor(public scheme: string, public path: string, public query = '') {}
   static file(p: string): Uri {
-    return new Uri('file', p.replace(/\\/g, '/'));
+    const u = new Uri('file', p.replace(/\\/g, '/'));
+    u.nativePath = p; // VS Code's fsPath uses the platform's separators (backslashes on Windows)
+    return u;
   }
   static parse(s: string): Uri {
     const m = /^([a-z][a-z0-9+.-]*):(.*)$/i.exec(s)!;
@@ -46,7 +49,7 @@ export class Uri {
     return Uri.file(path.join(base.fsPath, ...parts));
   }
   get fsPath(): string {
-    return this.path;
+    return this.nativePath ?? this.path;
   }
   toString(): string {
     return this.raw ?? `${this.scheme}://${this.path}`;
@@ -247,6 +250,11 @@ function message(level: string) {
   };
 }
 
+function insideOrEqual(root: string, p: string): boolean {
+  const rel = path.relative(root, p);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 const noopDisposable = { dispose() {} };
 const listener = (arr: any[]) => (l: any) => {
   arr.push(l);
@@ -272,12 +280,13 @@ export const workspace = {
     };
   },
   getWorkspaceFolder(uri: Uri) {
-    return state.folders.find((f) => uri.fsPath === f.uri.fsPath || uri.fsPath.startsWith(f.uri.fsPath + '/'));
+    return state.folders.find((f) => insideOrEqual(f.uri.fsPath, uri.fsPath));
   },
+  /** Like VS Code: relative to the containing folder and always with forward slashes. */
   asRelativePath(p: any) {
     const fsPath = typeof p === 'string' ? p : p.fsPath;
-    const f = state.folders.find((x) => fsPath.startsWith(x.uri.fsPath + '/'));
-    return f ? fsPath.slice(f.uri.fsPath.length + 1) : fsPath;
+    const f = state.folders.find((x) => insideOrEqual(x.uri.fsPath, fsPath) && x.uri.fsPath !== fsPath);
+    return f ? path.relative(f.uri.fsPath, fsPath).split(path.sep).join('/') : fsPath;
   },
   fs: {
     async stat(uri: Uri) {

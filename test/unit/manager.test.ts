@@ -10,7 +10,7 @@ suite('Installation detection', () => {
   let fake: FakeCli;
   setup(() => (fake = new FakeCli()));
   teardown(() => fake.dispose());
-  const mgr = (configured = fake.exe, extra: object = {}) => new CliManager({ getConfigured: () => configured, ...extra });
+  const mgr = (configured = fake.exe, extra: object = {}) => new CliManager({ getConfigured: () => configured, run: fake.run, ...extra });
 
   test('ready: reports path, source, version and capabilities', async () => {
     const m = mgr();

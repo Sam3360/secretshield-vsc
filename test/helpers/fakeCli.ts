@@ -1,6 +1,21 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { RunFn, RunOptions, runProcess } from '../../src/cli/runner';
+
+/**
+ * Windows cannot start an extensionless file with a Node shebang through CreateProcess, so there the fake is
+ * launched as `node <script> <args>` instead. That is done by a RunFn wrapper around the *real* runProcess, so
+ * every production behaviour (shell:false, argument arrays, timeout, cancellation, output limits, tree kill)
+ * is still what runs. Setting SS_FAKE_FORCE_LAUNCHER=1 uses the same strategy on Linux/macOS, which lets the
+ * Windows code path be exercised (and verified) on any machine.
+ */
+export const needsLauncher = process.platform === 'win32' || process.env.SS_FAKE_FORCE_LAUNCHER === '1';
+
+const samePath = (a: string, b: string): boolean => {
+  const n = (p: string) => (process.platform === 'win32' ? path.normalize(p).toLowerCase() : path.normalize(p));
+  return n(a) === n(b);
+};
 
 /**
  * A stand-in "secretshield" executable (a Node script) used to test the extension without Python.
@@ -13,7 +28,9 @@ const fs = require('fs'); const path = require('path');
 const sc = process.env.FAKE_SS_SCENARIO ? JSON.parse(fs.readFileSync(process.env.FAKE_SS_SCENARIO, 'utf8')) : {};
 const args = process.argv.slice(2);
 const log = (o) => { if (process.env.FAKE_SS_LOG) fs.appendFileSync(process.env.FAKE_SS_LOG, JSON.stringify(o) + '\n'); };
-if (args[0] === '--version') { process.stdout.write((sc.versionOutput !== undefined ? sc.versionOutput : 'secretshield ' + (sc.version || '0.13.2')) + '\n'); process.exit(sc.versionExit || 0); }
+// Write and wait for the data to be flushed: process.exit() straight after a pipe write can drop output on Windows.
+const emit = (stream, s) => new Promise((resolve) => { if (!s) return resolve(); stream.write(s, () => resolve()); });
+const done = async (code, out, err) => { await emit(process.stderr, err); await emit(process.stdout, out); process.exit(code); };
 function walk(dir, base, out) {
   for (const n of fs.readdirSync(dir)) {
     const p = path.join(dir, n); const st = fs.statSync(p);
@@ -22,18 +39,20 @@ function walk(dir, base, out) {
   return out;
 }
 const META = new Set(['.secretshield-rules.toml','secretshield.toml','.secretshieldignore','.secretshield-baseline.json']);
-const sep = args.indexOf('--'); const target = sep >= 0 ? args[sep + 1] : '.';
-const files = {}; for (const f of walk(process.cwd(), process.cwd(), [])) { try { files[f.split(path.sep).join('/')] = fs.readFileSync(path.join(process.cwd(), f), 'utf8'); } catch (e) {} }
-log({ args, cwd: process.cwd(), files, mode: (fs.statSync(process.cwd()).mode & 0o777), env: process.env.PYTHONIOENCODING });
-if (sc.stderr) process.stderr.write(sc.stderr);
-const finish = () => {
+async function main() {
+  if (args[0] === '--version') {
+    return done(sc.versionExit || 0, (sc.versionOutput !== undefined ? sc.versionOutput : 'secretshield ' + (sc.version || '0.13.2')) + '\n');
+  }
+  const sep = args.indexOf('--'); const target = sep >= 0 ? args[sep + 1] : '.';
+  const files = {}; for (const f of walk(process.cwd(), process.cwd(), [])) { try { files[f.split(path.sep).join('/')] = fs.readFileSync(path.join(process.cwd(), f), 'utf8'); } catch (e) {} }
+  log({ args, cwd: process.cwd(), target, files, mode: (fs.statSync(process.cwd()).mode & 0o777), env: process.env.PYTHONIOENCODING });
+  if (sc.sleepMs) await new Promise((r) => setTimeout(r, sc.sleepMs));
   if (sc.crashSignal) process.kill(process.pid, sc.crashSignal);
-  if (sc.bigOutputBytes) { process.stdout.write('x'.repeat(sc.bigOutputBytes)); }
-  if (sc.stdout !== undefined) { process.stdout.write(sc.stdout); process.exit(sc.exitCode === undefined ? 0 : sc.exitCode); }
+  if (sc.bigOutputBytes) { await emit(process.stdout, 'x'.repeat(sc.bigOutputBytes)); }
+  if (sc.stdout !== undefined) { return done(sc.exitCode === undefined ? 0 : sc.exitCode, sc.stdout, sc.stderr); }
   if (args.includes('--baseline')) {
-    const n = Object.keys(files).length;
     fs.writeFileSync('.secretshield-baseline.json', JSON.stringify({ generated_at: '2026-01-01T00:00:00Z', findings: [{ id: 'abc', file: 'a', kind: 'k', line: 1 }] }));
-    process.stdout.write('\u2713 Baseline written to ' + path.resolve('.secretshield-baseline.json') + ' (1 finding(s))\n'); process.exit(sc.exitCode || 0);
+    return done(sc.exitCode || 0, '\u2713 Baseline written to ' + path.resolve('.secretshield-baseline.json') + ' (1 finding(s))\n', sc.stderr);
   }
   const ignore = fs.existsSync('.secretshieldignore') ? fs.readFileSync('.secretshieldignore', 'utf8').split(/\r?\n/).filter((l) => l && !l.startsWith('#')) : [];
   const excludes = args.filter((a) => a.startsWith('--exclude=')).map((a) => a.slice(10));
@@ -51,12 +70,15 @@ const finish = () => {
         locations: [{ physicalLocation: { artifactLocation: { uri: encodeURI(rel) }, region: { startLine: i + 1, startColumn: m.index + 1, endLine: i + 1, endColumn: m.index + 1 + m[0].length } } }] }); } });
   }
   const out = { $schema: 'x', version: '2.1.0', runs: [{ tool: { driver: { name: 'SecretShield', version: sc.version || '0.13.2', rules: [{ id: 'secretshield.fake_token', name: 'FakeToken', shortDescription: { text: 'Hardcoded fake token' }, fullDescription: { text: 'A fake token is present in source.' }, helpUri: 'https://example.invalid/help', help: { text: 'Rotate it.' }, defaultConfiguration: { level: 'error' }, properties: { 'security-severity': '7.5', precision: 'high' } }] } }, columnKind: 'utf16CodeUnits', invocations: [{ executionSuccessful: true, properties: { filesScanned: scanned } }], results }] };
+  const code = sc.exitCode !== undefined ? sc.exitCode : (results.length ? 1 : 0);
   const oarg = args.find((a) => a.startsWith('--output='));
-  if (oarg) { fs.mkdirSync(path.dirname(oarg.slice(9)), { recursive: true }); fs.writeFileSync(oarg.slice(9), JSON.stringify(out)); process.stdout.write('\u2713 SARIF report written to ' + oarg.slice(9) + ' (' + results.length + ' finding(s))\n'); }
-  else process.stdout.write(JSON.stringify(out, null, 2));
-  process.exit(sc.exitCode !== undefined ? sc.exitCode : (results.length ? 1 : 0));
-};
-if (sc.sleepMs) setTimeout(finish, sc.sleepMs); else finish();
+  if (oarg) {
+    fs.mkdirSync(path.dirname(oarg.slice(9)), { recursive: true }); fs.writeFileSync(oarg.slice(9), JSON.stringify(out));
+    return done(code, '\u2713 SARIF report written to ' + oarg.slice(9) + ' (' + results.length + ' finding(s))\n', sc.stderr);
+  }
+  return done(code, JSON.stringify(out, null, 2), sc.stderr);
+}
+main().catch((e) => { process.stderr.write(String(e && e.stack || e) + '\n', () => process.exit(70)); });
 `;
 
 export interface Scenario {
@@ -74,19 +96,55 @@ export interface Scenario {
 
 export class FakeCli {
   readonly dir: string;
+  /** What the extension is configured with. On Windows (or with the launcher forced) this is a placeholder .exe. */
   readonly exe: string;
+  /** The Node script that implements the fake. */
+  readonly script: string;
   readonly scenarioFile: string;
   readonly logFile: string;
+  /** Launches the fake correctly on every platform, delegating to the real runProcess. Use for dependency injection. */
+  readonly run: RunFn;
 
   constructor() {
     this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-fakecli-'));
-    this.exe = path.join(this.dir, 'secretshield');
     this.scenarioFile = path.join(this.dir, 'scenario.json');
     this.logFile = path.join(this.dir, 'log.jsonl');
-    fs.writeFileSync(this.exe, SCRIPT.replace('#!/usr/bin/env node', `#!${process.execPath}`), { mode: 0o755 });
+    this.script = path.join(this.dir, 'fake-secretshield.js');
+    fs.writeFileSync(this.script, SCRIPT, { mode: 0o755 });
+    if (needsLauncher) {
+      // The resolver requires a file named *.exe on Windows. Its contents are never executed; the launcher
+      // below runs the script with Node. (Garbage on purpose, so a direct exec attempt fails loudly.)
+      this.exe = path.join(this.dir, 'secretshield.exe');
+      fs.writeFileSync(this.exe, 'MZ placeholder: this file is never executed directly', { mode: 0o755 });
+    } else {
+      this.exe = path.join(this.dir, 'secretshield');
+      fs.writeFileSync(this.exe, SCRIPT.replace('#!/usr/bin/env node', `#!${process.execPath}`), { mode: 0o755 });
+    }
+    this.run = this.makeRun(runProcess);
     this.scenario({});
     process.env.FAKE_SS_SCENARIO = this.scenarioFile;
     process.env.FAKE_SS_LOG = this.logFile;
+  }
+
+  /**
+   * Wrap a RunFn so that starting the fake executable runs `node <script> <args>` when a launcher is needed.
+   * Everything else (other programs, a deleted placeholder, all options) passes through unchanged, so a missing
+   * executable still produces the real runner's spawn error.
+   */
+  makeRun(base: RunFn): RunFn {
+    return (opts: RunOptions) => {
+      if (needsLauncher && samePath(opts.command, this.exe) && fs.existsSync(this.exe)) {
+        return base({ ...opts, command: process.execPath, args: [this.script, ...opts.args] });
+      }
+      return base(opts);
+    };
+  }
+
+  /** Make a (freshly loaded) runner module use the launcher by default, as the extension's own CliManager does. */
+  installOn(runnerModule: { runProcess: RunFn }): void {
+    if (needsLauncher) {
+      runnerModule.runProcess = this.makeRun(runnerModule.runProcess);
+    }
   }
 
   scenario(s: Scenario): void {
@@ -111,7 +169,7 @@ export class FakeCli {
   dispose(): void {
     delete process.env.FAKE_SS_SCENARIO;
     delete process.env.FAKE_SS_LOG;
-    fs.rmSync(this.dir, { recursive: true, force: true });
+    rmrf(this.dir);
   }
 }
 
@@ -120,7 +178,8 @@ export function tmpDir(prefix = 'ss-test-'): string {
 }
 
 export function rmrf(p: string): void {
-  fs.rmSync(p, { recursive: true, force: true });
+  // Windows keeps directories locked briefly after the process that used them as its cwd has been killed.
+  fs.rmSync(p, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
 /** Count leftover shadow directories created by the extension in the OS temp dir. */

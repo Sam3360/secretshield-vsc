@@ -14,7 +14,7 @@ suite('Current-file scanning (unsaved buffers)', () => {
   setup(() => {
     fake = new FakeCli();
     ws = tmpDir();
-    cli = new SecretShieldCli(fake.exe);
+    cli = new SecretShieldCli(fake.exe, fake.run);
   });
   teardown(() => {
     fake.dispose();
