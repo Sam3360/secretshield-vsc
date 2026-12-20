@@ -27,4 +27,4 @@ jobs:
         run: npm ci
 
       - name: Publish extension
-        run: npx --yes @vscode/vsce@4.0.2 publish --oidc
+        run: npx --yes @vscode/vsce publish --oidc
