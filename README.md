@@ -1,4 +1,4 @@
-# SecretShield for Visual Studio Code [![SecretShield Daily Scan](https://github.com/Sam3360/secretshield-vsc/actions/workflows/secretshield.yml/badge.svg)](https://github.com/Sam3360/secretshield-vsc/actions/workflows/secretshield.yml)        
+# SecretShield for Visual Studio Code [![SecretShield Daily Scan](https://github.com/Sam3360/secretshield-vsc/actions/workflows/secretshield.yml/badge.svg)](https://github.com/Sam3360/secretshield-vsc/actions/workflows/secretshield.yml)        [![Publish SecretShield to Marketplace](https://github.com/Sam3360/secretshield-vsc/actions/workflows/publish.yml/badge.svg)](https://github.com/Sam3360/secretshield-vsc/actions/workflows/publish.yml)
 
 Local-first secret scanning for Visual Studio Code, powered by the [SecretShield](https://github.com/Sam3360/secretshield) security engine.
 
