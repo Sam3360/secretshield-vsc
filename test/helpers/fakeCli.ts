@@ -31,10 +31,26 @@ const log = (o) => { if (process.env.FAKE_SS_LOG) fs.appendFileSync(process.env.
 // Write and wait for the data to be flushed: process.exit() straight after a pipe write can drop output on Windows.
 const emit = (stream, s) => new Promise((resolve) => { if (!s) return resolve(); stream.write(s, () => resolve()); });
 const done = async (code, out, err) => { await emit(process.stderr, err); await emit(process.stdout, out); process.exit(code); };
+// A real scan of a project touches a handful of files. The fake reads *everything* under its cwd, so it refuses
+// to run anywhere large (for example the shared OS temp directory, which can hold hundreds of thousands of files
+// on a developer machine) and fails in milliseconds with a clear message instead of appearing to hang.
+const LIMIT_FILES = 2000;
+const LIMIT_BYTES = 20 * 1024 * 1024;
+let seenFiles = 0; let seenBytes = 0;
+class TooBig extends Error {}
 function walk(dir, base, out) {
-  for (const n of fs.readdirSync(dir)) {
-    const p = path.join(dir, n); const st = fs.statSync(p);
-    if (st.isDirectory()) { if (n === 'node_modules' || n === '.git') continue; walk(p, base, out); } else out.push(path.relative(base, p));
+  let names;
+  try { names = fs.readdirSync(dir); } catch (e) { return out; } // unreadable directory: skip it, like a real scanner
+  for (const n of names) {
+    const p = path.join(dir, n);
+    let st;
+    try { st = fs.lstatSync(p); } catch (e) { continue; } // vanished or locked while we were walking
+    if (st.isSymbolicLink()) continue;
+    if (st.isDirectory()) { if (n === 'node_modules' || n === '.git') continue; walk(p, base, out); continue; }
+    if (!st.isFile()) continue;
+    seenFiles++; seenBytes += st.size;
+    if (seenFiles > LIMIT_FILES || seenBytes > LIMIT_BYTES) throw new TooBig('more than ' + LIMIT_FILES + ' files or ' + (LIMIT_BYTES >> 20) + ' MB');
+    out.push(path.relative(base, p));
   }
   return out;
 }
@@ -44,7 +60,16 @@ async function main() {
     return done(sc.versionExit || 0, (sc.versionOutput !== undefined ? sc.versionOutput : 'secretshield ' + (sc.version || '0.13.2')) + '\n');
   }
   const sep = args.indexOf('--'); const target = sep >= 0 ? args[sep + 1] : '.';
-  const files = {}; for (const f of walk(process.cwd(), process.cwd(), [])) { try { files[f.split(path.sep).join('/')] = fs.readFileSync(path.join(process.cwd(), f), 'utf8'); } catch (e) {} }
+  const cwd = process.cwd();
+  if (path.resolve(cwd) === path.resolve(require('os').tmpdir())) {
+    return done(71, '', 'fake secretshield: refusing to scan the shared OS temp directory (' + cwd + '). Run it in a private directory.\n');
+  }
+  let listed;
+  try { listed = walk(cwd, cwd, []); } catch (e) {
+    if (e instanceof TooBig) return done(71, '', 'fake secretshield: refusing to scan ' + cwd + ': ' + e.message + '.\n');
+    throw e;
+  }
+  const files = {}; for (const f of listed) { try { files[f.split(path.sep).join('/')] = fs.readFileSync(path.join(process.cwd(), f), 'utf8'); } catch (e) {} }
   log({ args, cwd: process.cwd(), target, files, mode: (fs.statSync(process.cwd()).mode & 0o777), env: process.env.PYTHONIOENCODING });
   if (sc.sleepMs) await new Promise((r) => setTimeout(r, sc.sleepMs));
   if (sc.crashSignal) process.kill(process.pid, sc.crashSignal);
