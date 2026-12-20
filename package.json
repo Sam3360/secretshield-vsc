@@ -1,5 +1,5 @@
 {
-  "name": "secretshield-vscode",
+  "name": "secretshield-vsc",
   "displayName": "SecretShield",
   "description": "Local-first secret scanning for Visual Studio Code, powered by the SecretShield security engine.",
   "version": "0.1.0",
@@ -8,10 +8,10 @@
   "icon": "resources/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Sam3360/secretshield-vscode.git"
+    "url": "https://github.com/Sam3360/secretshield-vsc.git"
   },
   "bugs": {
-    "url": "https://github.com/Sam3360/secretshield-vscode/issues"
+    "url": "https://github.com/Sam3360/secretshield-vsc/issues"
   },
   "homepage": "https://github.com/Sam3360/secretshield",
   "engines": {
