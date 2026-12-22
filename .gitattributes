@@ -1,4 +1,0 @@
-# Keep fixtures byte-stable on Windows: git's autocrlf would otherwise rewrite their line endings.
-* text=auto
-test/fixtures/** text eol=lf
-*.sh text eol=lf
