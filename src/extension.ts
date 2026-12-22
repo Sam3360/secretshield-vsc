@@ -1,11 +1,17 @@
 import * as vscode from 'vscode';
 import { registerCommands } from './commands';
+import { maybeOfferOnStartup } from './commands/setupFlows';
 import { runFileScan } from './commands/scanFlows';
 import { CliManager } from './cli/manager';
 import { DiagnosticProvider } from './diagnostics/diagnosticProvider';
 import { ActionsProvider, ResultsProvider, StatusProvider, SummaryProvider } from './providers/sidebarProvider';
 import { RULE_SCHEME, RuleDocProvider } from './providers/ruleDocProvider';
+import { RunFn, runProcess } from './cli/runner';
+import { ResolverFs } from './cli/resolver';
 import { ScanCoordinator, Semaphore } from './scanning/coordinator';
+import { HttpClient, HttpsClient } from './setup/httpClient';
+import { needsSetup, SetupService } from './setup/service';
+import { SetupStore } from './setup/store';
 import { cleanupAllShadowsSync } from './scanning/shadow';
 import { ResultsStore } from './scanning/resultsStore';
 import { Services } from './services';
@@ -20,15 +26,52 @@ export interface ExtensionApi {
   ready: Promise<void>;
 }
 
-export async function activate(context: vscode.ExtensionContext): Promise<ExtensionApi> {
+/** Test seams. VS Code calls activate(context) only, so production always uses the real implementations. */
+export interface ActivationOverrides {
+  http?: HttpClient;
+  run?: RunFn;
+  platform?: NodeJS.Platform;
+  arch?: string;
+  env?: NodeJS.ProcessEnv;
+  homedir?: string;
+  fs?: ResolverFs;
+  lockWaitMs?: number;
+}
+
+export async function activate(context: vscode.ExtensionContext, overrides: ActivationOverrides = {}): Promise<ExtensionApi> {
   const logger = new Logger();
   const store = new ResultsStore();
   let config = readConfig();
-  const manager = new CliManager({ getConfigured: () => config.executablePath });
+  const storageDir = context.globalStorageUri.fsPath;
+  const setupStore = new SetupStore(context.globalState, storageDir);
+  const manager = new CliManager({
+    getConfigured: () => config.executablePath,
+    getManaged: () => setupStore.readInstall()?.path,
+    run: overrides.run,
+    platform: overrides.platform,
+    env: overrides.env,
+    homedir: overrides.homedir,
+    fs: overrides.fs
+  });
+  const setup = new SetupService({
+    storageDir,
+    store: setupStore,
+    manager,
+    http: overrides.http ?? new HttpsClient(),
+    run: overrides.run ?? runProcess,
+    platform: overrides.platform,
+    arch: overrides.arch,
+    env: overrides.env,
+    homedir: overrides.homedir,
+    fs: overrides.fs,
+    lockWaitMs: overrides.lockWaitMs,
+    log: (line) => logger.info(`setup: ${line}`)
+  });
   const s: Services = {
     context,
     store,
     manager,
+    setup,
     coordinator: new ScanCoordinator(),
     semaphore: new Semaphore(2),
     logger,
@@ -160,17 +203,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     .refresh()
     .then((st) => {
       logger.info(st.kind === 'ready' ? `Using ${st.path} (${st.version.raw}, found via ${st.source})` : `Installation check: ${st.kind}`);
-      if (st.kind === 'ready' || st.kind === 'checking' || st.kind === 'unknown' || !vscode.workspace.workspaceFolders?.length) {
+      if (st.kind === 'ready' || st.kind === 'checking' || st.kind === 'unknown') {
         return;
       }
-      const text = st.kind === 'missing' ? 'SecretShield was not found. Install it to scan for secrets.' : st.message;
-      const buttons = st.kind === 'missing' ? ['Installation Guide', 'Select Executable…'] : ['Open Settings'];
-      void vscode.window.showWarningMessage(`SecretShield: ${text}`, ...buttons).then(async (pick) => {
-        if (pick === 'Installation Guide') {
-          await vscode.commands.executeCommand('secretshield.installGuide');
-        } else if (pick === 'Select Executable…') {
-          await vscode.commands.executeCommand('secretshield.selectExecutable');
-        } else if (pick === 'Open Settings') {
+      if (needsSetup(st)) {
+        // Not installed (or an unusable copy that is not the user's explicit choice): offer automatic setup.
+        // Nothing is installed without the user's consent, and the offer can be snoozed or switched off.
+        void maybeOfferOnStartup(s).catch((e) => logger.error(`Setup offer failed: ${(e as Error).message}`));
+        return;
+      }
+      if (!vscode.workspace.workspaceFolders?.length) {
+        return;
+      }
+      // The user's own secretshield.executablePath is never overridden: tell them what is wrong with it.
+      const text = (st as { message: string }).message;
+      void vscode.window.showWarningMessage(`SecretShield: ${text}`, 'Open Settings').then(async (pick) => {
+        if (pick === 'Open Settings') {
           await vscode.commands.executeCommand('secretshield.openSettings');
         }
       });

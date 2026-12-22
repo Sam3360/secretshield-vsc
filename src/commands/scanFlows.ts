@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { describeInstallProblem } from '../cli/manager';
+import { needsSetup } from '../setup/service';
 import { scanDocument, relativeTo } from '../scanning/fileScanner';
 import { scanFolder } from '../scanning/workspaceScanner';
 import { fileKey, ScanSummary, toFinding } from '../scanning/resultsStore';
@@ -27,9 +28,11 @@ export function notifyInfo(s: Services, msg: string, ...buttons: string[]): Then
 export async function promptInstall(s: Services, message?: string): Promise<void> {
   const st = s.manager.state;
   const text = message ?? describeInstallProblem(st);
-  const buttons = st.kind === 'missing' ? ['Installation Guide', 'Copy pip Command', 'Select Executable…'] : ['Select Executable…', 'Open Settings'];
+  const canSetUp = needsSetup(st);
+  const buttons = st.kind === 'missing' ? ['Set Up Automatically', 'Installation Guide', 'Select Executable…'] : canSetUp ? ['Set Up Automatically', 'Select Executable…', 'Open Settings'] : ['Select Executable…', 'Open Settings'];
   const pick = await vscode.window.showErrorMessage(`SecretShield: ${text}`, ...buttons);
   const map: Record<string, string> = {
+    'Set Up Automatically': 'secretshield.setup',
     'Installation Guide': 'secretshield.installGuide',
     'Copy pip Command': 'secretshield.copyInstallCommand',
     'Select Executable…': 'secretshield.selectExecutable',

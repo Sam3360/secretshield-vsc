@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 
 suite('Real extension host smoke test', () => {
   test('the extension activates and registers its commands', async () => {
-    const ext = vscode.extensions.getExtension('Sam3360.secretshield-vscode');
+    const ext = vscode.extensions.getExtension('Sam3360.secretshield-vsc');
     assert.ok(ext, 'extension not found');
     await ext!.activate();
     assert.ok(ext!.isActive);

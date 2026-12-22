@@ -205,6 +205,8 @@ export interface MockState {
   appliedEdits: WorkspaceEdit[];
   progressTokens: Array<{ cancel(): void }>;
   responder?: (m: { level: string; text: string; options?: any; buttons: string[] }) => string | undefined;
+  quickPick?: (items: any[]) => any;
+  quickPicks: Array<{ items: any[]; options?: any }>;
 }
 
 export const state: MockState = {} as MockState;
@@ -233,7 +235,9 @@ export function resetMock(): void {
     configListeners: [],
     appliedEdits: [],
     progressTokens: [],
-    responder: undefined
+    responder: undefined,
+    quickPick: undefined,
+    quickPicks: []
   } as MockState);
 }
 resetMock();
@@ -358,8 +362,9 @@ export const window = {
   createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
   createStatusBarItem: () => ({ text: '', tooltip: '', command: '', show() {}, dispose() {} }),
   createTreeView: () => noopDisposable,
-  async showQuickPick(items: any[]) {
-    return items[0];
+  async showQuickPick(items: any[], options?: any) {
+    state.quickPicks.push({ items, options });
+    return state.quickPick ? state.quickPick(items) : items[0];
   },
   async showOpenDialog() {
     return state.openDialogResult;

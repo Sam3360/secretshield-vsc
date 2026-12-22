@@ -8,7 +8,11 @@ import { makeDoc, resetMock, state, Uri, MockDoc } from './vscodeMock';
 export interface Harness {
   fake: FakeCli;
   ws: string;
-  ctx: { subscriptions: Array<{ dispose(): void }> };
+  ctx: any;
+  /** The extension's private global storage directory (where setup installs things). */
+  storage: string;
+  /** In-memory stand-in for VS Code's globalState. */
+  memento: Map<string, unknown>;
   api: { services: any; ready: Promise<void> };
   write(rel: string, text: string): string;
   open(rel: string, text?: string, o?: { dirty?: boolean; languageId?: string }): MockDoc;
@@ -24,10 +28,19 @@ export interface HarnessOptions {
   extraFolders?: string[];
   noActivate?: boolean;
   version?: string;
+  /** Test seams passed to activate() as its optional second argument (real network/Python never used by default). */
+  overrides?: Record<string, any>;
+  /** Use this directory as the extension's global storage instead of a fresh temp one. */
+  storageDir?: string;
 }
 
 export async function makeHarness(o: HarnessOptions = {}): Promise<Harness> {
+  // A test may pre-set how message buttons / quick picks are answered *before* activation (the first-run
+  // prompt appears during activate()). resetMock() would wipe that, so carry it across.
+  const { responder, quickPick } = state;
   resetMock();
+  state.responder = responder;
+  state.quickPick = quickPick;
   const fake = new FakeCli();
   if (o.version) {
     fake.scenario({ version: o.version });
@@ -39,7 +52,22 @@ export async function makeHarness(o: HarnessOptions = {}): Promise<Harness> {
   }
   state.folders = [ws, ...(o.extraFolders ?? [])].map((p, index) => ({ uri: Uri.file(p), name: path.basename(p), index }));
   state.settings = { 'secretshield.executablePath': fake.exe, ...(o.settings ?? {}) };
-  const ctx = { subscriptions: [] as Array<{ dispose(): void }> };
+  const storage = o.storageDir ? o.storageDir : fs.realpathSync(tmpDir('ss-storage-'));
+  const memento = new Map<string, unknown>();
+  const ctx = {
+    subscriptions: [] as Array<{ dispose(): void }>,
+    globalStorageUri: Uri.file(storage),
+    globalState: {
+      get: (k: string) => memento.get(k),
+      update: async (k: string, v: unknown) => {
+        if (v === undefined) {
+          memento.delete(k);
+        } else {
+          memento.set(k, v);
+        }
+      }
+    }
+  };
   // Load after the mock is installed. Fresh module instances per test keep module-level state from leaking.
   for (const k of Object.keys(require.cache)) {
     if (k.includes(`${path.sep}out${path.sep}src${path.sep}`)) {
@@ -51,12 +79,14 @@ export async function makeHarness(o: HarnessOptions = {}): Promise<Harness> {
   // captures it. The wrapper delegates to that real runProcess: only the command/args pair changes.
   fake.installOn(require('../../src/cli/runner'));
   const ext = require('../../src/extension');
-  const api = await ext.activate(ctx);
+  const api = await ext.activate(ctx, o.overrides);
   await api.ready;
   const h: Harness = {
     fake,
     ws,
     ctx,
+    storage,
+    memento,
     api,
     write(rel, text) {
       const p = path.join(ws, rel);
@@ -86,6 +116,9 @@ export async function makeHarness(o: HarnessOptions = {}): Promise<Harness> {
       }
       fake.dispose();
       rmrf(ws);
+      rmrf(storage);
+      state.responder = undefined;
+      state.quickPick = undefined;
     }
   };
   if (o.noActivate) {

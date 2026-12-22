@@ -12,11 +12,13 @@ export type InstallState =
   | { kind: 'ready'; path: string; source: ResolveSource; version: Version; capabilities: Capabilities }
   | { kind: 'missing'; message: string; searched: string[] }
   | { kind: 'invalid-setting'; message: string }
-  | { kind: 'incompatible'; path: string; version: Version; message: string }
-  | { kind: 'error'; path: string; message: string };
+  | { kind: 'incompatible'; path: string; source: ResolveSource; version: Version; message: string }
+  | { kind: 'error'; path: string; source: ResolveSource; message: string };
 
 export interface ManagerDeps {
   getConfigured(): string;
+  /** Path recorded by the extension's own setup (see src/setup), if any. */
+  getManaged?(): string | undefined;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   homedir?: string;
@@ -39,6 +41,7 @@ export class CliManager {
     this.set({ kind: 'checking' }, gen, undefined);
     const res = await resolveExecutable({
       configured: this.deps.getConfigured(),
+      managed: this.deps.getManaged?.(),
       platform: this.deps.platform ?? process.platform,
       env: this.deps.env ?? process.env,
       homedir: this.deps.homedir ?? os.homedir(),
@@ -59,6 +62,7 @@ export class CliManager {
           {
             kind: 'incompatible',
             path: res.path,
+            source: res.source,
             version,
             message: `SecretShield ${version.raw} is too old. This extension needs ${MIN_VERSION.raw} or newer (SARIF output with exact columns). Upgrade with: pip install --upgrade secretshield`
           },
@@ -72,7 +76,7 @@ export class CliManager {
         throw e;
       }
       const msg = e instanceof ScannerError ? e.message : (e as Error).message;
-      return this.set({ kind: 'error', path: res.path, message: msg }, gen, undefined);
+      return this.set({ kind: 'error', path: res.path, source: res.source, message: msg }, gen, undefined);
     }
   }
 

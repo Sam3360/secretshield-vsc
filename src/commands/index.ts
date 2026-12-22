@@ -10,6 +10,7 @@ import { Services } from '../services';
 import { leadingWhitespace, planInlineIgnore } from '../utils/ignoreEdit';
 import { sanitizedSummary } from '../utils/summary';
 import { Finding } from '../utils/types';
+import { offerSetup, removeManagedInstall } from './setupFlows';
 import { ensureReady, FolderTarget, localFolders, notifyInfo, plural, promptInstall, reportFailure, runFileScan, runFolderScan } from './scanFlows';
 
 const INSTALL_URL = 'https://github.com/Sam3360/secretshield#install';
@@ -155,7 +156,7 @@ export function registerCommands(s: Services): vscode.Disposable[] {
       await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'SecretShield: checking installation…' }, () => s.manager.refresh());
       const st = s.manager.state;
       if (st.kind === 'ready') {
-        const where = st.source === 'setting' ? 'from secretshield.executablePath' : st.source === 'path' ? 'found on PATH' : 'found in a standard install location';
+        const where = st.source === 'setting' ? 'from secretshield.executablePath' : st.source === 'managed' ? 'installed by this extension' : st.source === 'path' ? 'found on PATH' : 'found in a standard install location';
         vscode.window.showInformationMessage(`SecretShield ${st.version.raw} is installed (${where}): ${st.path}`);
       } else {
         await promptInstall(s);
@@ -187,7 +188,10 @@ export function registerCommands(s: Services): vscode.Disposable[] {
       vscode.window.showInformationMessage(`SecretShield ${st.version.raw} selected: ${chosen}`);
     }),
 
-    reg('openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:Sam3360.secretshield-vscode')),
+    reg('setup', () => offerSetup(s, false)),
+    reg('removeManagedInstall', () => removeManagedInstall(s)),
+
+    reg('openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:Sam3360.secretshield-vsc')),
     reg('installGuide', () => vscode.env.openExternal(vscode.Uri.parse(INSTALL_URL))),
     reg('copyInstallCommand', async () => {
       await vscode.env.clipboard.writeText(PIP_COMMAND);
@@ -489,4 +493,3 @@ export function registerCommands(s: Services): vscode.Disposable[] {
     })
   ];
 }
-

@@ -34,13 +34,15 @@ export const realFs: ResolverFs = {
 
 export interface ResolveInput {
   configured: string;
+  /** Path of the copy installed by the extension's own setup, if any. Ranks after the setting, before PATH. */
+  managed?: string;
   platform: NodeJS.Platform;
   env: NodeJS.ProcessEnv;
   homedir: string;
   fs?: ResolverFs;
 }
 
-export type ResolveSource = 'setting' | 'path' | 'known-location';
+export type ResolveSource = 'setting' | 'managed' | 'path' | 'known-location';
 
 export type ResolveResult =
   | { ok: true; path: string; source: ResolveSource }
@@ -176,6 +178,15 @@ export async function resolveExecutable(input: ResolveInput): Promise<ResolveRes
       : { ok: false, reason: 'invalid-setting', searched, message: `secretshield.executablePath: "${configured}" was not found on PATH.` };
   }
 
+  if (input.managed) {
+    searched.push(input.managed);
+    const f = input.fs ?? realFs;
+    if (p.isAbsolute(input.managed) && (await f.isFile(input.managed)) && (input.platform === 'win32' || (await f.isExecutable(input.managed)))) {
+      return { ok: true, path: input.managed, source: 'managed' };
+    }
+    // A recorded install that has been deleted or damaged is ignored; detection continues below.
+  }
+
   const names = executableNames(input.platform);
   const onPath = await findIn(splitPath(input), names, input, searched);
   if (onPath) {
@@ -186,6 +197,30 @@ export async function resolveExecutable(input: ResolveInput): Promise<ResolveRes
     return { ok: true, path: known, source: 'known-location' };
   }
   return { ok: false, reason: 'not-found', searched, message: 'The SecretShield executable was not found.' };
+}
+
+/** Every executable called one of `names` in the given directories, in order (relative directories are skipped). */
+export async function findAll(dirs: string[], names: string[], input: Pick<ResolveInput, 'platform' | 'fs'>): Promise<string[]> {
+  const p = pathMod(input.platform);
+  const f = input.fs ?? realFs;
+  const out: string[] = [];
+  for (const dir of dirs) {
+    if (!dir || !p.isAbsolute(dir)) {
+      continue;
+    }
+    for (const name of names) {
+      const candidate = p.join(dir, name);
+      if ((await f.isFile(candidate)) && (input.platform === 'win32' || (await f.isExecutable(candidate))) && !out.includes(candidate)) {
+        out.push(candidate);
+      }
+    }
+  }
+  return out;
+}
+
+/** The directories of the PATH variable (case-insensitive name on Windows). */
+export function pathDirectories(input: Pick<ResolveInput, 'platform' | 'env'>): string[] {
+  return splitPath(input as ResolveInput);
 }
 
 function splitPath(input: ResolveInput): string[] {

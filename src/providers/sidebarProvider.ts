@@ -269,7 +269,7 @@ function installItems(s: InstallState): vscode.TreeItem[] {
     case 'ready':
       return [
         simple('SecretShield installed', { icon: 'pass', color: 'testing.iconPassed', description: s.version.raw, command: check }),
-        simple('Executable', { icon: 'terminal', description: path.basename(s.path), tooltip: `${s.path}\n(found via ${s.source})` }),
+        simple('Executable', { icon: 'terminal', description: s.source === 'managed' ? 'installed by extension' : path.basename(s.path), tooltip: `${s.path}\n(${s.source === 'managed' ? 'installed by this extension' : `found via ${s.source}`})` }),
         simple('Inline ignore comments', { icon: 'dash', description: s.capabilities.inlineIgnore ? 'supported' : 'needs 0.13.1+' })
       ];
     case 'checking':

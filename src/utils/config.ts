@@ -7,6 +7,7 @@ export interface ExtensionConfig {
   scanOnOpen: boolean;
   enableDiagnostics: boolean;
   showNotifications: boolean;
+  offerSetupOnStartup: boolean;
   excludePatterns: string[];
   scanTimeoutMs: number;
   issues: string[];
@@ -28,6 +29,7 @@ export function readConfig(): ExtensionConfig {
     scanOnOpen: c.get<boolean>('scanOnOpen') === true,
     enableDiagnostics: c.get<boolean>('enableDiagnostics') !== false,
     showNotifications: c.get<boolean>('showNotifications') !== false,
+    offerSetupOnStartup: c.get<boolean>('offerSetupOnStartup') !== false,
     excludePatterns: ex.patterns,
     scanTimeoutMs: t.seconds * 1000,
     issues

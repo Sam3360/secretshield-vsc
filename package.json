@@ -2,7 +2,7 @@
   "name": "secretshield-vsc",
   "displayName": "SecretShield by Sam3360",
   "description": "Local-first secret scanning for Visual Studio Code, powered by the SecretShield security engine.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "Sam3360",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -95,8 +95,19 @@
         "icon": "$(check)"
       },
       {
+        "command": "secretshield.setup",
+        "title": "Set Up SecretShield CLI\u2026",
+        "category": "SecretShield",
+        "icon": "$(cloud-download)"
+      },
+      {
         "command": "secretshield.selectExecutable",
         "title": "Select SecretShield Executable...",
+        "category": "SecretShield"
+      },
+      {
+        "command": "secretshield.removeManagedInstall",
+        "title": "Remove Extension-Installed SecretShield\u2026",
         "category": "SecretShield"
       },
       {
@@ -377,6 +388,12 @@
           "minimum": 10,
           "maximum": 3600,
           "markdownDescription": "Stop a scan that runs longer than this many seconds."
+        },
+        "secretshield.offerSetupOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "When SecretShield is not installed, offer to set it up automatically (a prompt appears; nothing is installed until you agree). Turn this off to never be asked. **SecretShield: Set Up SecretShield CLI\u2026** is always available."
         }
       }
     }

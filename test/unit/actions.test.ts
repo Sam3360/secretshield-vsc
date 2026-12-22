@@ -343,10 +343,17 @@ suite('Privacy', () => {
     assert.ok(!dump.includes(FAKE));
     assert.deepStrictEqual(logged, []);
     await h.dispose();
-    // Portable (no grep): scan every shipped source file for networking or telemetry usage.
-    const banned = /require\(['"](http|https|net|dgram|tls)['"]\)|from ['"](http|https|net|dgram|tls)['"]|fetch\(|XMLHttpRequest|applicationinsights|extension-telemetry/;
+    // Portable (no grep): scan every shipped source file. Since 0.1.1 the extension may download SecretShield, but
+    // only through src/setup/httpClient.ts, only over HTTPS and only from an exact allowlist of GitHub hosts.
+    const srcDir = path.join(__dirname, '..', '..', '..', 'src');
     const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.ts') ? [path.join(d, e.name)] : []));
-    const offenders = walk(path.join(__dirname, '..', '..', '..', 'src')).filter((f) => banned.test(fs.readFileSync(f, 'utf8')));
-    assert.deepStrictEqual(offenders, [], `network/telemetry references found in: ${offenders.join(', ')}`);
+    const files = walk(srcDir);
+    const httpModules = /require\(['"](http|https)['"]\)|from ['"](http|https)['"]/;
+    const alwaysBanned = /require\(['"](net|dgram|tls|dns|http2)['"]\)|from ['"](net|dgram|tls|dns|http2)['"]|fetch\(|XMLHttpRequest|WebSocket|applicationinsights|extension-telemetry/;
+    assert.deepStrictEqual(files.filter((f) => alwaysBanned.test(fs.readFileSync(f, 'utf8'))), [], 'raw sockets, fetch, websockets or telemetry found');
+    const usingHttp = files.filter((f) => httpModules.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(srcDir, f).split(path.sep).join('/'));
+    assert.deepStrictEqual(usingHttp, ['setup/httpClient.ts'], 'only the setup HTTP client may use http/https');
+    const { ALLOWED_HOSTS } = require('../../src/setup/httpClient');
+    assert.deepStrictEqual([...ALLOWED_HOSTS], ['github.com', 'api.github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
   });
 });
