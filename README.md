@@ -6,11 +6,6 @@ The extension is a thin, safe front end. All detection is done by the **SecretSh
 
 > **Install:** [SecretShield by Sam3360 on the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Sam3360.secretshield-vsc) (extension id `Sam3360.secretshield-vsc`), or search for "SecretShield by Sam3360" in the Extensions view.
 
-_Screenshot placeholder: findings underlined in the editor._
-
-_Screenshot placeholder: the SecretShield sidebar._
-
-_Screenshot placeholder: the Problems panel._
 
 ## Features
 
