@@ -5,7 +5,7 @@ import * as path from 'path';
 import { collection, state } from '../helpers/vscodeMock';
 import { FAKE, Harness, makeHarness } from '../helpers/harness';
 import { fail, ok } from '../helpers/scriptedRun';
-import { makeSetupEnv, rootedFs, SetupEnv } from '../helpers/setupEnv';
+import { makeSetupEnv, SetupEnv } from '../helpers/setupEnv';
 
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8'));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -25,7 +25,7 @@ async function boot(env: SetupEnv, o: { settings?: Record<string, any>; files?: 
     files: o.files ?? { 'a.py': `k = "${FAKE}"\n` },
     storageDir: env.storage,
     settings: { 'secretshield.executablePath': '', ...(o.settings ?? {}) },
-    overrides: { run: env.run.run, http: env.http, fs: rootedFs(env.root), env: { PATH: env.pathDir }, homedir: env.home, lockWaitMs: 300 }
+    overrides: { run: env.run.run, http: env.http, fs: env.fs, env: { PATH: env.pathDir }, homedir: env.home, lockWaitMs: 300 }
   });
 }
 const venvCalls = (env: SetupEnv) => env.run.calls.filter((c) => c.args.includes('venv')).length;
@@ -182,12 +182,12 @@ suite('Setup flows (VS Code layer)', () => {
       await until(() => state.executed.some((e) => e.id === 'secretshield.selectExecutable'));
     });
     test('no automatic method possible (no Python, unsupported platform): says why and offers the manual routes', async () => {
-      env = makeSetupEnv({ platform: 'linux', arch: 'arm64' });
+      env = makeSetupEnv({ platform: 'linux', arch: 'arm64', virtual: true });
       h = await makeHarness({
         files: {},
         storageDir: env.storage,
         settings: { 'secretshield.executablePath': '' },
-        overrides: { run: env.run.run, http: env.http, fs: rootedFs(env.root), env: { PATH: env.pathDir }, homedir: env.home, platform: 'linux', arch: 'arm64' }
+        overrides: { run: env.run.run, http: env.http, fs: env.fs, env: { PATH: env.pathDir }, homedir: env.home, platform: 'linux', arch: 'arm64' }
       });
       await until(() => state.messages.some((m) => /cannot be set up automatically/.test(m.text)));
       const m = state.messages.find((x) => /cannot be set up automatically/.test(x.text))!;
@@ -306,7 +306,7 @@ suite('Setup flows (VS Code layer)', () => {
       // A second window / a restart: activate again against the same storage.
       const ext = require('../../src/extension');
       const ctx2 = { ...h.ctx, subscriptions: [] as any[] };
-      const api2 = await ext.activate(ctx2, { run: env.run.run, http: env.http, fs: rootedFs(env.root), env: { PATH: env.pathDir }, homedir: env.home });
+      const api2 = await ext.activate(ctx2, { run: env.run.run, http: env.http, fs: env.fs, env: { PATH: env.pathDir }, homedir: env.home });
       await api2.ready;
       assert.strictEqual(api2.services.manager.state.kind, 'ready');
       assert.strictEqual(api2.services.manager.state.source, 'managed');

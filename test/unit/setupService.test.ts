@@ -173,7 +173,7 @@ suite('Setup service', () => {
 
   suite('when something cannot be done', () => {
     test('no Python and no standalone build for this platform: python-missing with reasons, nothing started', async () => {
-      e = makeSetupEnv({ arch: 'arm64', platform: 'linux' });
+      e = makeSetupEnv({ arch: 'arm64', platform: 'linux', virtual: true });
       const r = await e.svc.run();
       assert.ok(!r.ok && r.error.kind === 'python-missing');
       assert.match(r.ok ? '' : r.error.message, /No Python interpreter was found/);
@@ -181,7 +181,8 @@ suite('Setup service', () => {
       assert.ok(!e.run.calls.some((c) => c.args.includes('venv')));
     });
     test('Python too old and no standalone build: python-too-old', async () => {
-      e = makeSetupEnv({ arch: 'arm64', platform: 'linux' });
+      // Virtual: the outcome must not depend on which OS runs the test (see virtualFs).
+      e = makeSetupEnv({ arch: 'arm64', platform: 'linux', virtual: true });
       e.addPython([3, 8, 10]);
       const r = await e.svc.run();
       assert.ok(!r.ok && r.error.kind === 'python-too-old');
@@ -378,17 +379,18 @@ suite('Setup service', () => {
       ['darwin', 'arm64', true, ['pypi-venv', 'standalone', 'pypi-user']],
       ['darwin', 'x64', false, ['standalone']],
       ['win32', 'x64', false, ['standalone']],
+      ['win32', 'x64', true, ['pypi-venv', 'standalone', 'pypi-user']],
       ['win32', 'arm64', false, ['standalone']],
+      ['win32', 'arm64', true, ['pypi-venv', 'standalone', 'pypi-user']],
+      ['darwin', 'x64', true, ['pypi-venv', 'standalone', 'pypi-user']],
       ['win32', 'ia32', false, []]
     ];
     for (const [platform, arch, withPython, expected] of matrix) {
       test(`${platform}/${arch} ${withPython ? 'with' : 'without'} Python -> ${expected.join(', ') || 'no automatic method'}`, async () => {
-        e = makeSetupEnv({ platform, arch, stubManager: true });
+        // Virtual machine in the simulated platform's own path style, so the result is identical on every host OS.
+        e = makeSetupEnv({ platform, arch, stubManager: true, virtual: true });
         if (withPython) {
-          // On non-Windows simulated platforms a fake python3 on PATH is enough.
-          if (platform !== 'win32') {
-            e.addPython();
-          }
+          e.addPython();
         }
         const a = await e.svc.assess();
         assert.strictEqual(a.needed, true);
@@ -401,6 +403,43 @@ suite('Setup service', () => {
         }
       });
     }
+  });
+
+  suite('simulated machines are independent of the host OS (regression)', () => {
+    // These tests failed on a Windows host: a simulated Linux/macOS machine was given real Windows temp paths,
+    // which POSIX rules cannot parse, so an installed Python was "not found". Simulated machines are now virtual.
+    for (const [platform, sample, sep] of [['linux', '/sim/bin', '/'], ['darwin', '/sim/bin', '/'], ['win32', 'C:\\sim\\bin', '\\']] as const) {
+      test(`${platform}: paths use the simulated platform's own style and no real files are created`, () => {
+        e = makeSetupEnv({ platform, arch: 'x64', stubManager: true, virtual: true });
+        assert.strictEqual(e.pathDir, sample);
+        const py = e.addPython();
+        assert.ok(py.startsWith(sample + sep), py);
+        assert.strictEqual(fs.existsSync(py), false, 'virtual machines never touch the real file system');
+      });
+    }
+    test('a platform different from the host is virtual by default', () => {
+      const other: NodeJS.Platform = process.platform === 'win32' ? 'linux' : 'win32';
+      e = makeSetupEnv({ platform: other, stubManager: true });
+      assert.ok(other === 'win32' ? e.pathDir.startsWith('C:\\') : e.pathDir.startsWith('/sim/'));
+    });
+    test('Python discovery in a simulated machine does not depend on how the host writes paths', async () => {
+      for (const platform of ['linux', 'darwin', 'win32'] as const) {
+        const m = makeSetupEnv({ platform, arch: 'x64', stubManager: true, virtual: true });
+        m.addPython([3, 11, 4]);
+        const a = await m.svc.assess();
+        assert.strictEqual(a.python?.version.join('.'), '3.11.4', platform);
+        assert.ok(a.methods.some((x) => x.id === 'pypi-venv'), platform);
+        m.dispose();
+      }
+    });
+    test('the old failure mode is still detected by the helper contract: a real-path machine with a foreign platform is NOT silently accepted', async () => {
+      const foreign: NodeJS.Platform = process.platform === 'win32' ? 'linux' : 'win32';
+      const m = makeSetupEnv({ platform: foreign, arch: 'x64', stubManager: true, virtual: false });
+      m.addPython();
+      // Documents the underlying behaviour that caused the bug: host paths read with foreign rules are invisible.
+      assert.strictEqual((await m.svc.assess()).python, undefined);
+      m.dispose();
+    });
   });
 
   suite('needsSetup policy', () => {
