@@ -20,6 +20,23 @@ export function rootedFs(...roots: string[]): ResolverFs {
   };
 }
 
+/**
+ * An in-memory file system for *simulated* platforms. Paths are strings in the simulated platform's own style
+ * (`/usr/bin/python3`, `C:\\Tools\\python.exe`), so discovery logic that applies that platform's rules sees a
+ * consistent world no matter which OS the tests run on. (Mixing a simulated platform with real host paths, such as
+ * `C:\\Users\\x\\bin` read with POSIX rules, makes every file invisible.)
+ */
+export function virtualFs(files: Set<string>, sep: string): ResolverFs {
+  return {
+    isFile: async (p) => files.has(p),
+    isExecutable: async (p) => files.has(p),
+    listDir: async (p) => {
+      const prefix = p.endsWith(sep) ? p : p + sep;
+      return [...new Set([...files].filter((f) => f.startsWith(prefix)).map((f) => f.slice(prefix.length).split(sep)[0]))];
+    }
+  };
+}
+
 export interface SetupEnv {
   root: string;
   storage: string;
@@ -31,6 +48,8 @@ export interface SetupEnv {
   memento: Map<string, unknown>;
   manager: CliManager;
   svc: SetupService;
+  /** The file system this machine presents (virtual for simulated platforms, rooted in a temp dir otherwise). */
+  fs: ResolverFs;
   /** A second, independent service sharing the same storage, like another VS Code window. */
   anotherWindow(): SetupService;
   configured: { value: string };
@@ -50,6 +69,12 @@ export interface SetupEnv {
 export interface SetupEnvOptions {
   platform?: NodeJS.Platform;
   arch?: string;
+  /**
+   * Use paths in the simulated platform's style and an in-memory file system, instead of real temp directories.
+   * Defaults to true whenever `platform` differs from the host. Virtual machines can assess and plan but cannot
+   * install (nothing real is created); use them for platform-matrix and failure-before-install tests.
+   */
+  virtual?: boolean;
   lockWaitMs?: number;
   /** Use a stub manager (state fixed as "missing") so non-host platforms can be simulated. */
   stubManager?: boolean;
@@ -57,22 +82,28 @@ export interface SetupEnvOptions {
 
 /** A hermetic machine: temp dirs for PATH, home and storage; scripted processes; fake HTTP. Nothing real is installed or contacted. */
 export function makeSetupEnv(o: SetupEnvOptions = {}): SetupEnv {
+  const platform = o.platform ?? process.platform;
+  const win = platform === 'win32';
+  const virtual = o.virtual ?? platform !== process.platform;
+  const pp = win ? path.win32 : path.posix;
   const root = fs.realpathSync(tmpDir('ss-env-'));
   const storage = path.join(root, 'storage');
-  const home = path.join(root, 'home');
-  const pathDir = path.join(root, 'bin');
-  fs.mkdirSync(home);
-  fs.mkdirSync(pathDir);
+  // Virtual machines use simulated-platform paths; real ones use real directories.
+  const home = virtual ? (win ? 'C:\\sim\\home' : '/sim/home') : path.join(root, 'home');
+  const pathDir = virtual ? (win ? 'C:\\sim\\bin' : '/sim/bin') : path.join(root, 'bin');
+  const virtualFiles = new Set<string>();
+  if (!virtual) {
+    fs.mkdirSync(home);
+    fs.mkdirSync(pathDir);
+  }
   const run = new ScriptedRun();
   const http = new FakeHttp();
   const memento = new Map<string, unknown>();
   const store = new SetupStore({ get: (k) => memento.get(k) as never, update: async (k, v) => void (v === undefined ? memento.delete(k) : memento.set(k, v)) }, storage);
   const configured = { value: '' };
   const log: string[] = [];
-  const fsx = rootedFs(root);
+  const fsx = virtual ? virtualFs(virtualFiles, win ? '\\' : '/') : rootedFs(root);
   const env = { PATH: pathDir } as NodeJS.ProcessEnv;
-  const platform = o.platform ?? process.platform;
-  const win = platform === 'win32';
 
   const manager = o.stubManager
     ? (({ state: { kind: 'missing', message: 'not found', searched: [] }, refresh: async () => manager.state, ready: false } as unknown) as CliManager)
@@ -83,11 +114,19 @@ export function makeSetupEnv(o: SetupEnvOptions = {}): SetupEnv {
 
   const e: SetupEnv = {
     root, storage, home, pathDir, run, http, store, memento, manager, svc, configured, log,
+    fs: fsx,
     exeName: win ? 'secretshield.exe' : 'secretshield',
     anotherWindow() {
       return mkService(new CliManager({ getConfigured: () => configured.value, getManaged: () => store.readInstall()?.path, run: run.run, platform, env, homedir: home, fs: fsx }));
     },
     touchExe(p) {
+      if (virtual) {
+        virtualFiles.add(p);
+        return p;
+      }
+      if (!path.isAbsolute(p)) {
+        throw new Error(`touchExe refuses to create a file at a non-absolute path: ${p}`);
+      }
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, '#!/bin/sh\n', { mode: 0o755 });
       return p;
@@ -96,7 +135,9 @@ export function makeSetupEnv(o: SetupEnvOptions = {}): SetupEnv {
       run.when((c) => c.command === exe && c.args[0] === '--version', ok(`secretshield ${version}\n`));
     },
     addPython(version = [3, 12, 3], opts = {}) {
-      const py = e.touchExe(path.join(pathDir, win ? 'python.exe' : 'python3'));
+      // Virtual machines use the simulated platform's path rules; real ones the host's (never mix them: a foreign
+      // join of a host path yields a relative name that would be written into the current directory).
+      const py = e.touchExe((virtual ? pp : path).join(pathDir, win ? 'python.exe' : 'python3'));
       run.on((c) => (c.command === py && c.args[0] === '-c' && /version_info/.test(c.args[1]) ? pythonProbe(version, py) : undefined));
       // venv creation and pip installs performed by the venv's own interpreter
       run.on((c) => {
